@@ -162,6 +162,12 @@ export const init = memoize(async (): Promise<void> => {
     initLangfuse()
     registerCleanup(shutdownLangfuse)
 
+    // Initialize trace-collector (no-op unless FEATURE_TRACE_COLLECTOR=1)
+    const { mountTraceCollector } = await import(
+      '../instrumentation/collectors.js'
+    )
+    await mountTraceCollector()
+
     // Preconnect to the Anthropic API — overlap TCP+TLS handshake
     // (~100-200ms) with the ~100ms of action-handler work before the API
     // request. After CA certs + proxy agents are configured so the warmed

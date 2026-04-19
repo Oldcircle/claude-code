@@ -1,0 +1,23 @@
+{
+  "name": "@anthropic/trace-collector",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Agentic loop tracing collector for cc-best (compatible with Oldcircle/trace-viewer frontend).",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "types": "./src/index.ts",
+  "scripts": {
+    "dev": "bun run --watch src/index.ts",
+    "start": "bun run src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "hono": "^4.7.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.0"
+  }
+}

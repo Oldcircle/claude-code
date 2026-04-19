@@ -1,4 +1,5 @@
 import { feature } from 'bun:bundle'
+import * as traceSupport from 'src/instrumentation/collectors.js'
 import type {
   ContentBlockParam,
   ToolResultBlockParam,
@@ -412,6 +413,16 @@ export async function* runToolUse(
   }
 
   const toolInput = toolUse.input as { [key: string]: string }
+
+  const traceHandle = traceSupport.getCurrentTraceHandle()
+  const traceToolId = traceSupport.startToolCall(traceHandle, {
+    toolName: tool.name,
+    toolCallId: toolUse.id,
+    params: toolInput as Record<string, unknown>,
+  })
+  const traceStartedAt = Date.now()
+  let traceLastUpdate: { message?: { toolUseResult?: unknown; content?: unknown } } | null = null
+
   try {
     if (toolUseContext.abortController.signal.aborted) {
       logEvent('tengu_tool_use_cancelled', {
@@ -465,6 +476,7 @@ export async function* runToolUse(
       mcpServerType,
       mcpServerBaseUrl,
     )) {
+      traceLastUpdate = update as unknown as typeof traceLastUpdate
       yield update
     }
   } catch (error) {
@@ -487,6 +499,48 @@ export async function* runToolUse(
         sourceToolAssistantUUID: assistantMessage.uuid,
       }),
     }
+    if (traceToolId) {
+      traceSupport.endToolCall(traceToolId, {
+        success: false,
+        error: errorMessage,
+        resultPreview: detailedError,
+        durationMs: Date.now() - traceStartedAt,
+      })
+    }
+    return
+  }
+  if (traceToolId) {
+    const summary = summarizeToolResult(traceLastUpdate)
+    traceSupport.endToolCall(traceToolId, {
+      success: summary.success,
+      error: summary.error,
+      resultPreview: summary.preview,
+      resultFull: summary.full,
+      durationMs: Date.now() - traceStartedAt,
+    })
+  }
+}
+
+function summarizeToolResult(
+  update: { message?: { toolUseResult?: unknown; content?: unknown } } | null,
+): { success: boolean; error?: string; preview?: string; full?: unknown } {
+  if (!update?.message) return { success: true }
+  const content = update.message.content
+  const blocks = Array.isArray(content) ? (content as Array<Record<string, unknown>>) : []
+  const toolResultBlock = blocks.find((b) => b?.type === 'tool_result')
+  const isError = Boolean(toolResultBlock?.is_error)
+  const inner = toolResultBlock?.content
+  const previewText =
+    typeof inner === 'string'
+      ? inner
+      : typeof update.message.toolUseResult === 'string'
+        ? update.message.toolUseResult
+        : undefined
+  return {
+    success: !isError,
+    error: isError && typeof previewText === 'string' ? previewText : undefined,
+    preview: previewText,
+    full: update.message.toolUseResult,
   }
 }
 

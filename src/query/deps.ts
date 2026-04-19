@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto'
+import { traceCallModel } from '../instrumentation/queryModelTrace.js'
 import { queryModelWithStreaming } from '../services/api/claude.js'
 import { autoCompactIfNeeded } from '../services/compact/autoCompact.js'
 import { microcompactMessages } from '../services/compact/microCompact.js'
@@ -32,7 +33,7 @@ export type QueryDeps = {
 
 export function productionDeps(): QueryDeps {
   return {
-    callModel: queryModelWithStreaming,
+    callModel: traceCallModel(queryModelWithStreaming),
     microcompact: microcompactMessages,
     autocompact: autoCompactIfNeeded,
     uuid: randomUUID,

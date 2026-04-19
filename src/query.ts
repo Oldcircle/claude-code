@@ -113,6 +113,7 @@ import { createBudgetTracker, checkTokenBudget } from './query/tokenBudget.js'
 import { count } from './utils/array.js'
 import { createTrace, endTrace, isLangfuseEnabled } from './services/langfuse/index.js'
 import { getAPIProvider } from './utils/model/providers.js'
+import * as traceCollector from './instrumentation/collectors.js'
 
 /* eslint-disable @typescript-eslint/no-require-imports */
 const snipModule = feature('HISTORY_SNIP')
@@ -229,6 +230,30 @@ export async function* query(
   | ToolUseSummaryMessage,
   Terminal
 > {
+  // Establish a fresh trace-collector ALS frame per top-level query() call so
+  // concurrent calls (main loop + fire-and-forget session naming) each get
+  // isolated handle state. Sub-agents observing a non-null handle skip frame
+  // creation and inherit the parent's context.
+  const isNested = traceCollector.getCurrentTraceHandle() !== null
+  if (isNested) {
+    yield* queryBody(params)
+    return
+  }
+  yield* traceCollector.wrapAsyncGeneratorWithTraceContext(null, () =>
+    queryBody(params),
+  )
+}
+
+async function* queryBody(
+  params: QueryParams,
+): AsyncGenerator<
+  | StreamEvent
+  | RequestStartEvent
+  | Message
+  | TombstoneMessage
+  | ToolUseSummaryMessage,
+  Terminal
+> {
   const consumedCommandUuids: string[] = []
 
   // Create Langfuse trace for this query turn (no-op if not configured).
@@ -254,9 +279,63 @@ export async function* query(
       }
     : params
 
+  // trace-collector: start only if no outer handle (sub-agents inherit parent trace)
+  const ownsCollectorTrace = traceCollector.getCurrentTraceHandle() === null
+  let collectorHandle: traceCollector.TraceHandle | null = null
+  if (ownsCollectorTrace) {
+    const userText = extractLastUserMessage(params.messages)
+    collectorHandle = traceCollector.startTrace({
+      sessionId: getSessionId(),
+      sessionKey: getSessionId(),
+      userMessage: userText,
+      provider: getAPIProvider(),
+      model: params.toolUseContext.options.mainLoopModel,
+    })
+    traceCollector.setCurrentTraceHandle(collectorHandle)
+  }
+
   let terminal: Terminal | undefined
+  let collectorLastReply = ''
   try {
-    terminal = yield* queryLoop(paramsWithTrace, consumedCommandUuids)
+    if (ownsCollectorTrace) {
+      const inner = queryLoop(paramsWithTrace, consumedCommandUuids)
+      while (true) {
+        const { value, done } = await inner.next()
+        if (done) {
+          terminal = value
+          break
+        }
+        if (
+          value &&
+          typeof value === 'object' &&
+          'type' in value &&
+          (value as { type?: string }).type === 'assistant'
+        ) {
+          const assistantContent = (value as AssistantMessage).message?.content
+          if (Array.isArray(assistantContent)) {
+            for (const block of assistantContent) {
+              if (
+                block &&
+                typeof block === 'object' &&
+                'type' in block &&
+                (block as { type?: string }).type === 'text' &&
+                typeof (block as { text?: unknown }).text === 'string'
+              ) {
+                collectorLastReply = (block as { text: string }).text
+              }
+            }
+          }
+        }
+        yield value
+      }
+    } else {
+      terminal = yield* queryLoop(paramsWithTrace, consumedCommandUuids)
+    }
+  } catch (err) {
+    if (ownsCollectorTrace) {
+      traceCollector.recordError(collectorHandle, 'query', String(err))
+    }
+    throw err
   } finally {
     // Only end the trace if we created it — sub-agents own their traces
     if (ownsTrace) {
@@ -264,6 +343,20 @@ export async function* query(
         terminal?.reason === 'aborted_streaming' ||
         terminal?.reason === 'aborted_tools'
       endTrace(langfuseTrace, undefined, isAborted ? 'interrupted' : undefined)
+    }
+    if (ownsCollectorTrace && collectorHandle) {
+      const okReasons = new Set<string | undefined>([
+        'completed',
+        'max_turns',
+        'stop_hook_prevented',
+      ])
+      const success = okReasons.has(terminal?.reason)
+      await traceCollector.finalizeTrace(collectorHandle, {
+        success,
+        error: success ? undefined : terminal?.reason,
+        finalReply: collectorLastReply,
+      })
+      traceCollector.setCurrentTraceHandle(null)
     }
   }
 
@@ -276,6 +369,30 @@ export async function* query(
   }
   // biome-ignore lint/style/noNonNullAssertion: terminal is always assigned when queryLoop returns normally
   return terminal!
+}
+
+function extractLastUserMessage(messages: Message[]): string {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = messages[i]
+    if (msg?.type !== 'user') continue
+    const content = msg.message?.content
+    if (typeof content === 'string') return content
+    if (Array.isArray(content)) {
+      const text = content
+        .filter(
+          (b): b is { type: 'text'; text: string } =>
+            b != null &&
+            typeof b === 'object' &&
+            'type' in b &&
+            (b as { type?: string }).type === 'text' &&
+            typeof (b as { text?: unknown }).text === 'string',
+        )
+        .map((b) => b.text)
+        .join('\n')
+      if (text) return text
+    }
+  }
+  return ''
 }
 
 async function* queryLoop(

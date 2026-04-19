@@ -20,6 +20,7 @@ import type {
 import type { TextBlockParam } from '@anthropic-ai/sdk/resources/index.mjs'
 import type { Stream } from '@anthropic-ai/sdk/streaming.mjs'
 import { randomUUID } from 'crypto'
+import { traceQueryWithoutStreaming } from '../../instrumentation/queryNonStreamTrace.js'
 import {
   getAPIProvider,
   isFirstPartyAnthropicBaseUrl,
@@ -724,7 +725,7 @@ export type Options = {
   langfuseTrace?: LangfuseSpan | null
 }
 
-export async function queryModelWithoutStreaming({
+async function queryModelWithoutStreamingImpl({
   messages,
   systemPrompt,
   thinkingConfig,
@@ -766,6 +767,13 @@ export async function queryModelWithoutStreaming({
   }
   return assistantMessage
 }
+
+// Public wrapper: emits llm_input/llm_output into the current trace (nested
+// within a parent query) or creates a standalone trace for fire-and-forget
+// side calls like generateSessionTitle.
+export const queryModelWithoutStreaming = traceQueryWithoutStreaming(
+  queryModelWithoutStreamingImpl,
+)
 
 export async function* queryModelWithStreaming({
   messages,
