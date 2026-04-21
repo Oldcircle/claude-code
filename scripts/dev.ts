@@ -38,9 +38,13 @@ const inspectArgs = process.env.BUN_INSPECT
     ? ["--inspect-wait=" + process.env.BUN_INSPECT]
     : [];
 
+// CALLER_DIR lets aliases like `ccb` launch the CLI with the user's actual
+// working directory as the workspace, rather than the claude-code repo root.
+const childCwd = process.env.CALLER_DIR || projectRoot;
+
 const result = Bun.spawnSync(
     ["bun", ...inspectArgs, "run", ...defineArgs, ...featureArgs, cliPath, ...process.argv.slice(2)],
-    { stdio: ["inherit", "inherit", "inherit"], cwd: projectRoot },
+    { stdio: ["inherit", "inherit", "inherit"], cwd: childCwd },
 );
 
 process.exit(result.exitCode ?? 0);

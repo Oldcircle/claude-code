@@ -7,7 +7,7 @@
  */
 export function getMacroDefines(): Record<string, string> {
     return {
-        "MACRO.VERSION": JSON.stringify("2.1.888"),
+        "MACRO.VERSION": JSON.stringify("2.1.105"),
         "MACRO.BUILD_TIME": JSON.stringify(new Date().toISOString()),
         "MACRO.FEEDBACK_CHANNEL": JSON.stringify(""),
         "MACRO.ISSUES_EXPLAINER": JSON.stringify(""),
@@ -47,8 +47,6 @@ export const DEFAULT_BUILD_FEATURES = [
     'ULTRAPLAN',
     // P2: daemon + remote control server
     'DAEMON',
-    // ACP (Agent Client Protocol) agent mode
-    'ACP',
     // PR-package restored features
     'WORKFLOW_SCRIPTS',
     'HISTORY_SNIP',
@@ -59,8 +57,6 @@ export const DEFAULT_BUILD_FEATURES = [
     'KAIROS',
     'COORDINATOR_MODE',
     'LAN_PIPES',
-    'BG_SESSIONS',
-    'TEMPLATES',
     // 'REVIEW_ARTIFACT', // API 请求无响应，需进一步排查 schema 兼容性
     // P3: poor mode (disable extract_memories + prompt_suggestion)
     'POOR',
